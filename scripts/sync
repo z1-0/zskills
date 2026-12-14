@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Rebuild ./skills from src/ and the upstream repos in sources.toml.
+
+Each source is sparse-cloned into ~/.cache/skills/vendor/<owner>/<repo>, a
+disposable cache outside the repo. Every skill directory found under the
+declared paths is copied into ./skills/<id>, then every skill in src/ is copied
+in alongside it.
+
+./skills is generated: it is replaced wholesale on each run. Installers read
+that one flat directory, so a skill dropped in src/ only becomes visible after
+a sync. Edit skills in src/, never in ./skills.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # not Linux; the lock is a convenience, not a guarantee
+    fcntl = None
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILLS = ROOT / "skills"
+SRC = ROOT / "src"
+SOURCES = ROOT / "sources.toml"
+# Clone cache and lock live outside the repo so the worktree stays clean.
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "skills"
+VENDOR = CACHE / "vendor"
+LOCK = CACHE / "sync.lock"
+
+# Levels below a declared `paths` entry that are searched for SKILL.md.
+MAX_DEPTH = 4
+
+
+def log(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+def die(msg: str) -> None:
+    raise SystemExit(msg)
+
+
+def run(cmd: list[str], cwd: Path | None = None, attempts: int = 3) -> str:
+    """Run a command, retrying on failure. Git over HTTPS drops TLS often
+    enough that a single attempt is unreliable."""
+    last = ""
+    for attempt in range(1, attempts + 1):
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+        last = proc.stderr.strip()
+        if attempt < attempts:
+            log(f"    attempt {attempt}/{attempts} failed, retrying")
+    raise RuntimeError(f"{' '.join(cmd)}\n{last}")
+
+
+def load_sources() -> list[dict]:
+    if not SOURCES.is_file():
+        die(f"missing {SOURCES}")
+    try:
+        data = tomllib.loads(SOURCES.read_text())
+    except tomllib.TOMLDecodeError as exc:
+        die(f"{SOURCES} does not parse: {exc}")
+
+    sources = data.get("source", [])
+    if not isinstance(sources, list):
+        die("sources.toml: `source` must be an array of tables ([[source]])")
+
+    for src in sources:
+        if not isinstance(src, dict):
+            die(f"source entry is not a table: {src!r}")
+        for key in ("repo", "paths"):
+            if key not in src:
+                die(f"source entry missing '{key}': {src}")
+        src.setdefault("ref", "main")
+        src.setdefault("skip", [])
+
+        repo = src["repo"]
+        if not isinstance(repo, str):
+            die(f"repo must be a string, got {repo!r}")
+        parts = repo.split("/")
+        # "." and ".." would let the repo name pick the destination directory,
+        # and that directory is deleted before the clone runs.
+        if len(parts) != 2 or any(p in ("", ".", "..") or p.startswith("-") for p in parts):
+            die(f"repo must be 'owner/repo', got {repo!r}")
+
+        ref = src["ref"]
+        if not isinstance(ref, str) or not ref:
+            die(f"{repo}: ref must be a non-empty string, got {ref!r}")
+        # ref reaches git as an argument and as a refspec.
+        if ref.startswith("-") or ".." in ref or ":" in ref:
+            die(f"{repo}: invalid ref {ref!r}")
+
+        if not isinstance(src["paths"], list):
+            die(f"{repo}: paths must be a list, got {src['paths']!r}")
+        if not src["paths"]:
+            die(f"{repo}: paths is empty")
+        for raw in src["paths"]:
+            if not isinstance(raw, str) or not raw.strip():
+                die(f"{repo}: empty or non-string path {raw!r}")
+            if raw.startswith("-"):
+                die(f"{repo}: path must not start with '-': {raw!r}")
+            if Path(raw).is_absolute() or ".." in Path(raw).parts:
+                die(f"{repo}: path must stay inside the repo: {raw!r}")
+
+        if not isinstance(src["skip"], list):
+            die(f"{repo}: skip must be a list, got {src['skip']!r}")
+    return sources
+
+
+def is_commit(ref: str) -> bool:
+    """A full commit hash. Git cannot clone --branch a hash, and GitHub will not
+    fetch an abbreviated one, so anything shorter is treated as a branch name.
+    """
+    return len(ref) == 40 and all(c in "0123456789abcdef" for c in ref.lower())
+
+
+def checkout(src: dict) -> Path:
+    """Sparse-clone or update one upstream. Returns the worktree path."""
+    owner, repo = src["repo"].split("/", 1)
+    dest = VENDOR / owner / repo
+    # vendor/ is our own disposable cache, so a stray symlink there is removed
+    # rather than followed: git would otherwise write through it.
+    if dest.is_symlink():
+        dest.unlink()
+    if not dest.resolve().is_relative_to(VENDOR.resolve()):
+        die(f"{src['repo']}: refusing to use {dest} as a checkout directory")
+    url = f"https://github.com/{owner}/{repo}.git"
+    ref = src["ref"]
+
+    # "." means the whole repo, so sparse checkout is pointless there.
+    sparse = "." not in src["paths"]
+
+    if (dest / ".git").is_dir():
+        log(f"  fetch {owner}/{repo}")
+        run(["git", "fetch", "--quiet", "--depth", "1", "origin", ref], cwd=dest)
+        run(["git", "checkout", "--quiet", "--force", "FETCH_HEAD"], cwd=dest)
+        # -x as well: ignored build output would otherwise be copied into skills/.
+        run(["git", "clean", "-qfdx"], cwd=dest)
+    else:
+        log(f"  clone {owner}/{repo}")
+        if is_commit(ref):
+            # clone --branch rejects a hash, so fetch it explicitly.
+            steps: list[tuple[list[str], Path | None]] = [
+                (["git", "init", "--quiet", str(dest)], None),
+                (["git", "sparse-checkout", "init", "--cone"] if sparse else [], dest),
+                (["git", "remote", "add", "origin", url], dest),
+                (["git", "fetch", "--quiet", "--depth", "1", "origin", ref], dest),
+                (["git", "checkout", "--quiet", "FETCH_HEAD"], dest),
+            ]
+        else:
+            steps = [([
+                "git", "clone", "--quiet", "--filter=blob:none",
+                *(["--sparse"] if sparse else []),
+                "--depth", "1", "--branch", ref, url, str(dest),
+            ], None)]
+        steps = [(cmd, cwd) for cmd, cwd in steps if cmd]
+
+        # A failed clone leaves a non-empty directory behind, so each attempt
+        # needs a clean target. Retrying is worth it: TLS drops are common.
+        for attempt in range(1, 4):
+            if dest.is_symlink():
+                # rmtree does nothing to a symlink, so git would write through
+                # it into whatever the user pointed at.
+                dest.unlink()
+            shutil.rmtree(dest, ignore_errors=True)
+            dest.mkdir(parents=True, exist_ok=True)
+            try:
+                for cmd, cwd in steps:
+                    run(cmd, cwd=cwd)
+                break
+            except RuntimeError:
+                if attempt == 3:
+                    shutil.rmtree(dest, ignore_errors=True)
+                    raise
+                log(f"    attempt {attempt}/3 failed, retrying")
+
+    if sparse:
+        # Applied after checkout: on a non-sparse clone git needs the tree
+        # present before it can narrow it.
+        try:
+            run(["git", "sparse-checkout", "set", *src["paths"]], cwd=dest)
+        except RuntimeError:
+            # git rejects a path that is a file, not a directory.
+            raise RuntimeError(
+                f"sparse checkout of {src['paths']} failed; "
+                "every path must be a directory in the repo"
+            ) from None
+    elif (dest / ".git" / "info" / "sparse-checkout").is_file():
+        # A previous run narrowed this clone. Left alone, the old sparse
+        # pattern would keep hiding files that paths = ["."] now asks for.
+        run(["git", "sparse-checkout", "disable"], cwd=dest)
+        run(["git", "checkout", "--quiet", "--force", "FETCH_HEAD"], cwd=dest)
+    return dest
+
+
+def discover(path: Path, depth: int = 0) -> list[tuple[str, Path]]:
+    """Skill dirs at or below `path`. A dir with SKILL.md is a skill and not descended."""
+    if (path / "SKILL.md").is_file():
+        return [(path.name, path)]
+    if depth >= MAX_DEPTH:
+        log(f"  warn {path}: deeper than {MAX_DEPTH}, not searched")
+        return []
+    found: list[tuple[str, Path]] = []
+    for child in sorted(path.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name == "node_modules":
+            # Following symlinks would read outside the checkout and then copy
+            # the link into the agent directory.
+            continue
+        found.extend(discover(child, depth + 1))
+    return found
+
+
+def find_skills(worktree: Path, src: dict) -> list[tuple[str, Path]]:
+    """Every skill under the source's declared paths."""
+    root = worktree.resolve()
+    found: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for raw in src["paths"]:
+        target = (root / raw).resolve()
+        if root not in target.parents and target != root:
+            die(f"{src['repo']}: path {raw!r} escapes the repo")
+        if not target.is_dir():
+            die(f"{src['repo']}: path {raw!r} is not a directory in the checkout")
+        if target in seen:
+            continue
+        seen.add(target)
+        found.extend(discover(target))
+    return found
+
+
+def frontmatter_name(skill_md: Path) -> str | None:
+    """The `name:` field of a SKILL.md, or None if it is missing or unreadable.
+
+    src/ groups skills by project, so the directory name is not the skill id.
+    Only the first frontmatter block is read; a body line starting with `name:`
+    is not a match.
+    """
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
+    if not match:
+        return None
+    for line in match.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "name":
+            name = value.strip().strip("'\"")
+            return name or None
+    return None
+
+
+def own_skill_ids() -> dict[str, Path]:
+    """skill id -> directory, for every skill written here.
+
+    src/ is a container of projects, not of skills: `src/oss/scout/` holds the
+    skill whose frontmatter says `name: oss-scout`. The directory name is a
+    project-local label and never reaches ./skills.
+    """
+    found: dict[str, Path] = {}
+    if not SRC.is_dir():
+        return found
+    for skill_md in sorted(SRC.rglob("SKILL.md")):
+        skill_id = frontmatter_name(skill_md)
+        if not skill_id:
+            die(f"{skill_md.relative_to(ROOT)} has no frontmatter name")
+        if skill_id in found:
+            die(
+                f"skill id {skill_id!r} is claimed twice:\n"
+                f"  {found[skill_id].relative_to(ROOT)}\n"
+                f"  {skill_md.parent.relative_to(ROOT)}"
+            )
+        found[skill_id] = skill_md.parent
+    return found
+
+
+def swap_in(staging: Path) -> None:
+    """Replace ./skills with `staging`, leaving a complete tree at all times."""
+    old = SKILLS.with_name(SKILLS.name + ".old")
+    if SKILLS.is_symlink():
+        SKILLS.unlink()
+    elif old.exists():
+        shutil.rmtree(old)
+    if SKILLS.exists():
+        SKILLS.rename(old)
+    try:
+        staging.rename(SKILLS)
+    except OSError:
+        if old.exists():
+            old.rename(SKILLS)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="clone and report, but leave skills/ untouched",
+    )
+    args = ap.parse_args()
+
+    CACHE.mkdir(parents=True, exist_ok=True)
+    lock = LOCK.open("w")
+    if fcntl is not None:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            die("another sync or link is running")
+
+    VENDOR.mkdir(exist_ok=True)
+    staging = SKILLS.with_name(SKILLS.name + ".new")
+    if staging.is_symlink():
+        staging.unlink()
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir()
+
+    sources = load_sources()
+    if not sources and SKILLS.is_dir() and any(SKILLS.iterdir()):
+        # A typo in sources.toml should not silently empty skills/ and commit it.
+        die("sources.toml declares no sources; refusing to empty skills/")
+
+    # Skills written here. Their ids are reserved before anything is copied, so
+    # an upstream repo cannot quietly take the name.
+    own_skills = own_skill_ids()
+
+    # src/ is a source directory, not an install target: nothing should be
+    # symlinked into or out of it. copytree(symlinks=True) would carry a link
+    # into skills/ and leave it pointing at this machine's filesystem, so any
+    # link anywhere in the tree aborts the run, not just a top-level one.
+    if SRC.is_dir():
+        for path in sorted(SRC.rglob("*")):
+            if path.is_symlink():
+                die(
+                    f"src/{path.relative_to(SRC).as_posix()} is a symlink; "
+                    "src/ must hold real files"
+                )
+
+    taken: dict[str, tuple[str, str]] = {}
+    errors: list[str] = []
+
+    try:
+        for src in sources:
+            log(f"{src['repo']} @ {src['ref']}")
+            try:
+                worktree = checkout(src)
+                found = find_skills(worktree, src)
+            except SystemExit as exc:
+                # One broken upstream must not stall every other one.
+                errors.append(f"{src['repo']}: {exc}")
+                log(f"  error {src['repo']}: {exc}")
+                continue
+            except RuntimeError as exc:
+                errors.append(f"{src['repo']}: {exc}")
+                log(f"  error {src['repo']}: {exc}")
+                continue
+
+            if not found:
+                errors.append(f"{src['repo']}: no SKILL.md found under {src['paths']}")
+                log(f"  error {src['repo']}: no SKILL.md found under {src['paths']}")
+                continue
+
+            for skill_id, srcdir in found:
+                if skill_id in src["skip"]:
+                    log(f"  skip {skill_id}")
+                    continue
+                where = srcdir.relative_to(worktree).as_posix()
+                if skill_id in taken:
+                    repo, first = taken[skill_id]
+                    errors.append(
+                        f"skill id {skill_id!r} found twice:\n"
+                        f"  {repo}: {first}\n"
+                        f"  {src['repo']}: {where}\n"
+                        "Narrow `paths`, or add the id to `skip`."
+                    )
+                    continue
+                if skill_id in own_skills:
+                    errors.append(
+                        f"{skill_id!r} is both vendored from {src['repo']} "
+                        f"and written in src/. Rename one."
+                    )
+                    continue
+                taken[skill_id] = (src["repo"], where)
+                shutil.copytree(
+                    srcdir,
+                    staging / skill_id,
+                    symlinks=True,
+                    ignore=shutil.ignore_patterns(
+                        ".git", "node_modules", "__pycache__", "*.pyc"
+                    ),
+                )
+                log(f"  + {skill_id}")
+
+        if errors:
+            # Swapping in a partial tree would silently drop the failed
+            # source's skills, and the weekly Action would commit the deletion.
+            log("")
+            for err in errors:
+                log(f"error {err}")
+            log(f"{len(errors)} source(s) failed; skills/ left as it was")
+            return 1
+
+        # Skills written here are copied in last, so ./skills is the single
+        # directory an installer has to read. src/ stays the place they are
+        # edited; this copy is disposable like the vendored ones.
+        for skill_id, srcdir in sorted(own_skills.items()):
+            shutil.copytree(
+                srcdir,
+                staging / skill_id,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(
+                    ".git", "node_modules", "__pycache__", "*.pyc"
+                ),
+            )
+            log(f"  + {skill_id} ({srcdir.relative_to(SRC).as_posix()})")
+
+        if args.dry_run:
+            log(
+                f"{len(taken) + len(own_skills)} skills "
+                "(dry run, skills/ untouched)"
+            )
+        else:
+            swap_in(staging)
+            log(
+                f"{len(taken) + len(own_skills)} skills rebuilt: "
+                f"{', '.join(sorted(taken) + sorted(own_skills))}"
+            )
+        return 0
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except RuntimeError as exc:
+        log(f"error: {exc}")
+        raise SystemExit(1) from exc

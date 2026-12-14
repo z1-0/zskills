@@ -1,0 +1,36 @@
+# Upstream repos to vendor skills from.
+#
+# Each [[source]] entry:
+#   repo  = "owner/repo" on GitHub
+#   ref   = branch, tag, or commit (default "main")
+#   paths = repo-relative directories to take skills from. Use "." for repo root.
+#           A path may be a skill directory itself (contains SKILL.md) or a
+#           container of skill directories.
+#   skip  = optional list of skill IDs to ignore from this source.
+#
+# Run `./scripts/sync` after editing. It rebuilds skills/ from these sources
+# plus src/, and installers read skills/ only.
+
+# README: audit and rewrite so a newcomer knows what the project is and runs it.
+[[source]]
+repo = "samber/developer-relations-skills"
+ref = "main"
+paths = ["skills/readme-optimization"]
+
+# README: create one from scratch for an existing project.
+[[source]]
+repo = "github/awesome-copilot"
+ref = "main"
+paths = ["skills/create-readme"]
+
+# README: visual redesign, pure SVG or hybrid SVG/PNG assets.
+[[source]]
+repo = "oil-oil/beautify-github-readme"
+ref = "main"
+paths = ["skills/beautify-github-readme"]
+
+# README: polish an existing one, badges/mermaid/callouts plus a lint gate.
+[[source]]
+repo = "alirezarezvani/claude-skills"
+ref = "main"
+paths = ["engineering/readme-polish"]

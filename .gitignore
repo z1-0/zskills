@@ -1,0 +1,11 @@
+# Staging and rollback dirs used by scripts/sync's swap. Transient.
+skills.new/
+skills.old/
+
+# `skills add` install state. Local, machine-specific, never content.
+.agents/
+.claude/
+skills-lock.json
+
+__pycache__/
+*.pyc
