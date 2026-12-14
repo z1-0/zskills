@@ -1,0 +1,115 @@
+# Writing a PR that survives AI review
+
+## What actually gets scored
+
+Neither CodeRabbit nor Greptile scores your prose. Greptile's confidence score is
+computed from:
+
+- severity and quantity of issues it finds in your diff
+- complexity of the change
+- how well the code aligns with existing codebase patterns
+
+Three levers, all about the diff. Prose only matters where a pre-merge check
+reads it.
+
+So: **small diff, existing patterns, no new problems.** That is the whole game.
+
+## The body
+
+Structure that works across most repos. Rename the headings to match the repo's
+template if it has one — `.github/PULL_REQUEST_TEMPLATE.md` wins over this file.
+
+```markdown
+## What was wrong
+
+<One paragraph. The observable symptom, then the mechanism. No adjectives.>
+
+Reproduced on <commit or tag>: <exact command> exits <code> / prints <output>.
+
+## Change
+
+<What changed and why this shape. Name the existing helper you reused.>
+
+## Verification
+
+`<test command>` — <N> passed.
+
+New regression in `<test file>` fails on the parent commit:
+
+```
+<verbatim failing output>
+```
+
+and passes with the change.
+
+Not run: <anything you could not run, and why>
+```
+
+## Rules for the diff itself
+
+| Rule | Reason |
+|---|---|
+| 1–3 files | Complexity is a scored factor |
+| Reuse an existing helper | "Aligns with codebase patterns" is a scored factor |
+| One commit | A second commit looks like scope creep |
+| No reformatting | Diffs that touch unrelated lines get rejected |
+| No version bump, no CHANGELOG edit unless the rubric says so | Explicitly forbidden in many repos |
+| Never weaken an existing assertion | Instant rejection in repos that check |
+
+## Linked issues
+
+CodeRabbit's `issue_assessment` pre-merge check needs a linked issue to assess.
+Two consequences:
+
+- Repos that require a linked issue: open the issue first, in your own words,
+  then reference it. The issue is a receipt, not a formality.
+- Repos that do not: do not manufacture one. A linked issue you wrote yourself
+  one minute before the PR reads as noise.
+
+Check the repo's last 20 PRs. If most have `Fixes #N`, link one. If most do not,
+do not.
+
+## AI disclosure
+
+Decide per repo, never by habit.
+
+| Repo policy | Action |
+|---|---|
+| Requires disclosure (template has an Agent disclosure section) | Fill it precisely: what the agent did, what you verified |
+| Bans AI contributions | Do not submit |
+| Silent | Disclose if you cannot personally defend every line; otherwise treat it as tooling |
+
+The distinction that matters to maintainers is not how much AI was involved. It
+is whether the submitter can debug the change. If you cannot explain a hunk, the
+PR is not ready regardless of disclosure.
+
+Never write a generic disclosure banner. It is the fastest way to get classified
+as slop.
+
+## What triggers rejection
+
+| Signal | Why it fails |
+|---|---|
+| Tests not run, no explanation | The reviewer's top complaint |
+| Description claims something the diff does not do | `description` pre-merge check |
+| Diff touches files unrelated to the fix | "Keep changes focused" |
+| New helper instead of the existing one | "Does not match codebase patterns" |
+| Assertion weakened or test deleted | Explicitly banned in most rubrics |
+| Same bug reported in several repos at once | Reads as a farming run |
+
+## After submitting
+
+Do nothing. No follow-up comment, no ping, no second PR for the same bug.
+
+If rejected:
+
+- Record the reason in the ledger.
+- If the reason is technical, note it for the next attempt at that class.
+- If the reason is policy, drop the repo entirely.
+- Never reply.
+
+## Rate
+
+One PR per repo per day. Three to five per week total, across at most three
+repos. Going faster is what gets accounts flagged, and a flagged account loses
+every future contribution, including the good ones.

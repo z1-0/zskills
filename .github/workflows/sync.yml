@@ -1,0 +1,39 @@
+name: Sync upstream skills
+
+on:
+  schedule:
+    # Weekly, Monday 05:00 UTC.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-skills
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sync
+        run: ./scripts/sync
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # -A: skills/ is rebuilt wholesale, so a vendored skill that appears,
+          # changes, or disappears upstream all have to be staged.
+          git add -A skills
+          if git diff --cached --quiet; then
+            echo "No upstream changes"
+            exit 0
+          fi
+          git commit -m "chore: sync upstream skills"
+          # Another run, or a local commit, may have moved the branch.
+          git pull --rebase --autostash
+          git push
