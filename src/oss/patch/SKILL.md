@@ -59,6 +59,7 @@ later, do not treat it as a pass.
 6 prepare   -> branch + PR body              -> user confirms
 7 submit    -> fork, push, gh pr create      -> ledger records it
 8 log       -> ledger.py record
+9 teardown  -> rm workspace, optional fork delete
 ```
 
 ---
@@ -80,6 +81,18 @@ unset GH_TOKEN GITHUB_TOKEN
 
 A repo's build or test script runs with your privileges. Without this, a
 malicious `postinstall` or `conftest.py` can read the token.
+
+Run the repo's commands inside the sandbox so recorded paths and writes stay
+inside a disposable namespace:
+
+```bash
+scripts/sandbox.sh --home --unset-tokens -- npm test
+```
+
+It probes the host layout at runtime (no hardcoded binds), mounts a tmpfs HOME
+and /tmp, clears the tokens, and leaves nothing on the host when it exits.
+`--dry-run` prints the full bwrap command. If bwrap is missing it fails loudly
+(exit 3) instead of silently falling back to a bare run.
 
 ## Step 2 — Hunt a bug class
 
@@ -198,6 +211,21 @@ scripts/ledger.py record --repo OWNER/REPO --pr N --class <class> \
 Later outcomes matter more than submissions. Update with `ledger.py update`.
 Two rejections of the same class in one repo means drop that class there.
 
+## Step 9 — Teardown
+
+Remove the scratch workspace once the PR exists (or the session is abandoned):
+
+```bash
+scripts/teardown.sh OWNER/REPO              # remove workspace
+scripts/teardown.sh --fork --dry-run OWNER/REPO   # preview fork deletion
+scripts/teardown.sh --fork OWNER/REPO       # also delete your fork
+```
+
+- It refuses to delete the fork while open PRs from it exist; `--force` overrides.
+  Re-run without `--fork` to keep the fork for follow-up review.
+- The ledger is state, not junk: teardown never touches it.
+- Workspace removal only removes the validated `$OSS_PATCH_ROOT/OWNER__REPO`.
+
 ## Report
 
 | Repo | Class | State | Evidence |
@@ -213,6 +241,8 @@ explains why is a good session.
 - `references/pr-writing.md` — body structure, reviewer scoring, rejection triggers
 - `references/safety.md` — policy, token handling, risk signals, budget
 - `scripts/workspace.sh` — isolated scratch clone
+- `scripts/sandbox.sh` — bubblewrap sandbox runner (tmpfs HOME, token scrub)
 - `scripts/class-mine.sh` — mine sibling instances
 - `scripts/submit.sh` — fork + push + PR
 - `scripts/ledger.py` — budget, evidence, outcomes
+- `scripts/teardown.sh` — remove workspace and optionally the fork
