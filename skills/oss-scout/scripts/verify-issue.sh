@@ -33,21 +33,19 @@ case "$num" in ''|*[!0-9]*|0) echo "invalid issue number: $num" >&2; exit 2 ;; e
 command -v gh >/dev/null || { echo "gh is required" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 
-FAIL=""
-# rest_get PATH -> prints body, returns non-zero after retries.
-rest_get() {
-  local path="$1" err out attempt
+# rest_api [gh api args...] -> prints body, returns non-zero after retries.
+# A rate-limit error is not transient in the short term: fail without retrying.
+rest_api() {
+  local err out attempt
   err=$(mktemp)
   for attempt in 1 2 3; do
-    if out=$(gh api "$path" 2>"$err"); then
+    if out=$(gh api "$@" 2>"$err"); then
       rm -f "$err"
       printf '%s' "$out"
       return 0
     fi
     if grep -qiE 'rate limit|secondary rate' "$err"; then
-      cat "$err" >&2
-      rm -f "$err"
-      return 1
+      break
     fi
     [[ $attempt -lt 3 ]] && sleep 1
   done
@@ -56,26 +54,12 @@ rest_get() {
   return 1
 }
 
+# rest_get PATH -> prints body.
+rest_get() { rest_api "$1"; }
+
 # rest_paginated PATH -> prints a JSON array across all pages.
 rest_paginated() {
-  local path="$1" err out attempt
-  err=$(mktemp)
-  for attempt in 1 2 3; do
-    if out=$(gh api --paginate "$path" --jq '.[]' 2>"$err"); then
-      rm -f "$err"
-      printf '%s' "$out" | jq -s '.' 2>/dev/null || return 1
-      return 0
-    fi
-    if grep -qiE 'rate limit|secondary rate' "$err"; then
-      cat "$err" >&2
-      rm -f "$err"
-      return 1
-    fi
-    [[ $attempt -lt 3 ]] && sleep 1
-  done
-  cat "$err" >&2
-  rm -f "$err"
-  return 1
+  rest_api --paginate "$1" --jq '.[]' | jq -s '.' 2>/dev/null
 }
 
 unknown() {

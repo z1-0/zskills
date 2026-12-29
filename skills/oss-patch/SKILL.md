@@ -82,17 +82,17 @@ unset GH_TOKEN GITHUB_TOKEN
 A repo's build or test script runs with your privileges. Without this, a
 malicious `postinstall` or `conftest.py` can read the token.
 
-Run the repo's commands inside the sandbox so recorded paths and writes stay
-inside a disposable namespace:
+Run the repo's commands from inside the workspace directory inside the sandbox:
 
 ```bash
 scripts/sandbox.sh --home --unset-tokens -- npm test
 ```
 
-It probes the host layout at runtime (no hardcoded binds), mounts a tmpfs HOME
-and /tmp, clears the tokens, and leaves nothing on the host when it exits.
-`--dry-run` prints the full bwrap command. If bwrap is missing it fails loudly
-(exit 3) instead of silently falling back to a bare run.
+It mounts a tmpfs HOME (and /tmp by default), keeps the current directory
+available inside the sandbox, and clears `GH_TOKEN`/`GITHUB_TOKEN` (so the outer
+`unset` above is defense in depth, not a substitute). `--dry-run` prints the
+full bwrap command. If bwrap is missing it refuses to run rather than silently
+falling back to a bare run.
 
 ## Step 2 — Hunt a bug class
 
@@ -213,7 +213,9 @@ Two rejections of the same class in one repo means drop that class there.
 
 ## Step 9 — Teardown
 
-Remove the scratch workspace once the PR exists (or the session is abandoned):
+Clean up once the session is abandoned, or after the PR is merged or closed.
+While a PR is still in review, keep the workspace (and its branch) so review
+feedback can be addressed without re-cloning:
 
 ```bash
 scripts/teardown.sh OWNER/REPO              # remove workspace
@@ -224,7 +226,8 @@ scripts/teardown.sh --fork OWNER/REPO       # also delete your fork
 - It refuses to delete the fork while open PRs from it exist; `--force` overrides.
   Re-run without `--fork` to keep the fork for follow-up review.
 - The ledger is state, not junk: teardown never touches it.
-- Workspace removal only removes the validated `$OSS_PATCH_ROOT/OWNER__REPO`.
+- Workspace removal only removes the workspace that `workspace.sh` created for
+  `OWNER/REPO`, never anything outside it.
 
 ## Report
 

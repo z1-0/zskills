@@ -10,14 +10,7 @@
 # Exit codes: 0 ok, 1 clone failed, 2 usage.
 set -euo pipefail
 
-REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-# Reject path traversal components even though dots are legal in repo names.
-unsafe_repo() {
-  case "$1" in
-    .*|*/.*) return 0 ;;
-  esac
-  return 1
-}
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 fresh=0
 repo=""
@@ -37,12 +30,8 @@ if [[ -z "$repo" ]]; then
   echo "usage: workspace.sh [--fresh] OWNER/REPO" >&2
   exit 2
 fi
-if ! [[ "$repo" =~ $REPO_RE ]]; then
+if ! valid_repo "$repo"; then
   echo "invalid repo: $repo (expected OWNER/REPO, no path components)" >&2
-  exit 2
-fi
-if unsafe_repo "$repo"; then
-  echo "invalid repo: $repo (path traversal is not a repo name)" >&2
   exit 2
 fi
 

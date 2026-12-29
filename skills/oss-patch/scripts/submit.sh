@@ -13,7 +13,7 @@
 # Exit codes: 0 ok, 1 failure, 2 usage.
 set -uo pipefail
 
-REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 repo=""; branch=""; title=""; body_file=""; confirm=0
 # need_value guards against `--flag` with no following argument: `shift 2` with
@@ -56,25 +56,8 @@ esac
 [[ -f "$body_file" ]] || { echo "no such body file: $body_file" >&2; exit 2; }
 command -v gh >/dev/null || { echo "gh is required" >&2; exit 2; }
 
-root="${OSS_PATCH_ROOT:-${TMPDIR:-/tmp}/oss-patch}"
-dir="$root/${repo//\//__}"
+dir=$(workspace_dir "$repo")
 [[ -d "$dir/.git" ]] || { echo "workspace missing: $dir (run workspace.sh $repo)" >&2; exit 1; }
-
-# gh api with retries: the API drops connections intermittently, and a single
-# EOF must not be read as "not authenticated".
-gh_retry() {
-  local out rc attempt
-  for attempt in 1 2 3; do
-    out=$(gh "$@" 2>/dev/null)
-    rc=$?
-    if [[ $rc -eq 0 && -n "$out" ]]; then
-      printf '%s' "$out"
-      return 0
-    fi
-    sleep 2
-  done
-  return 1
-}
 
 me=$(gh_retry api user --jq '.login')
 [[ -n "$me" ]] || { echo "cannot determine the authenticated user after 3 tries (gh auth status)" >&2; exit 1; }
@@ -108,11 +91,13 @@ fi
 # is not a fork of $repo, pushing there would put the branch in the wrong place.
 # A failed lookup is not "no fork": creating one on a network error would be a
 # wrong action taken from an unreadable probe.
+base=$(gh_retry api "repos/$repo" --jq '.default_branch')
+[[ -n "$base" ]] || { echo "cannot read the default branch of $repo" >&2; exit 1; }
+
 fork_json=$(gh_retry api "repos/$me/$upstream_name")
 fork_rc=$?
 if [[ $fork_rc -eq 0 ]]; then
-  is_fork=$(printf '%s' "$fork_json" | jq -r '.fork // false')
-  parent=$(printf '%s' "$fork_json" | jq -r '.parent.full_name // ""')
+  IFS=$'\t' read -r is_fork parent <<< "$(jq -r '[.fork // false, .parent.full_name // ""] | @tsv' <<< "$fork_json")"
   if [[ "$is_fork" != "true" || "$parent" != "$repo" ]]; then
     echo "refusing: $me/$upstream_name exists but is not a fork of $repo" >&2
     echo "  (fork=$is_fork parent=${parent:-none})" >&2
@@ -120,27 +105,15 @@ if [[ $fork_rc -eq 0 ]]; then
   fi
   echo "fork exists: $me/$upstream_name"
   # A stale fork branches from an old base and drags unrelated commits into the
-  # PR. Compare the fork's parent tip against the workspace base.
-  upstream_branch=$(gh_retry api "repos/$repo" --jq '.default_branch')
-  upstream_tip=""
-  if [[ -n "$upstream_branch" ]]; then
-    upstream_tip=$(gh_retry api "repos/$repo/commits/$upstream_branch" --jq '.sha')
-  fi
+  # PR. Compare the upstream tip against the workspace base.
+  upstream_tip=$(gh_retry api "repos/$repo/commits/$base" --jq '.sha')
   fork_base=$(git -C "$dir" rev-parse HEAD 2>/dev/null)
   if [[ -n "$upstream_tip" && -n "$fork_base" ]] && \
      ! git -C "$dir" cat-file -e "$upstream_tip^{commit}" 2>/dev/null; then
     echo "warning: the workspace has not fetched upstream tip $upstream_tip" >&2
     echo "  run: git -C $dir fetch origin" >&2
   fi
-elif [[ $fork_rc -ne 0 ]]; then
-  # gh_retry only returns 0 or 1, and 1 covers both "no fork yet" and a network
-  # failure. Distinguish by checking whether the API is reachable at all: a
-  # failed lookup must not silently become a fork-creation.
-  if ! gh_retry api "repos/$me" --jq '.login' >/dev/null; then
-    echo "refusing: cannot reach the GitHub API to check for an existing fork" >&2
-    echo "  fix the network or \`gh auth status\` and re-run" >&2
-    exit 1
-  fi
+elif [[ $fork_rc -eq 2 ]]; then
   echo "creating fork ..."
   if ! gh repo fork "$repo" --clone=false 2>&1 | tail -2; then
     echo "fork failed" >&2
@@ -151,6 +124,10 @@ elif [[ $fork_rc -ne 0 ]]; then
     gh api "repos/$me/$upstream_name" >/dev/null 2>&1 && break
     sleep 2
   done
+else
+  echo "cannot reach the GitHub API to check for an existing fork" >&2
+  echo "  fix the network or \`gh auth status\` and re-run" >&2
+  exit 1
 fi
 
 # 2. Point a remote at the fork.
@@ -161,9 +138,6 @@ else
 fi
 
 # 3. Create the branch from the current HEAD.
-base=$(gh_retry api "repos/$repo" --jq '.default_branch')
-[[ -n "$base" ]] || { echo "cannot read the default branch of $repo" >&2; exit 1; }
-
 if git -C "$dir" rev-parse --verify "$branch" >/dev/null 2>&1; then
   echo "branch exists: $branch"
   # An old branch may be based on a stale upstream commit, which drags unrelated

@@ -75,11 +75,7 @@ fi
 printf '%-38s %6s %6s %5s %6s %6s  %s\n' REPO RATE NONBOT BOT WINDOW VERDICT TOP_AUTHOR
 printf '%s\n' "------------------------------------------------------------------------------------------------"
 sort -t "$tab" -k2,2nr "$tmp" | while IFS="$tab" read -r repo rate_num rate nonbot bot top window verdict reason; do
-  if [[ "$verdict" == "OK" ]]; then
-    printf '%-38s %6s %6s %5s %6s %6s  %s\n' "$repo" "$rate" "$nonbot" "$bot" "$window" "$verdict" "$top"
-  else
-    printf '%-38s %6s %6s %5s %6s %6s  %s\n' "$repo" "$rate" "$nonbot" "$bot" "$window" "$verdict" "$top"
-    [[ -n "$reason" ]] && printf '%-38s %s\n' "" "$reason"
-  fi
+  printf '%-38s %6s %6s %5s %6s %6s  %s\n' "$repo" "$rate" "$nonbot" "$bot" "$window" "$verdict" "$top"
+  [[ -n "$reason" ]] && printf '%-38s %s\n' "" "$reason"
 done
 exit 0

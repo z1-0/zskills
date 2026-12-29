@@ -211,17 +211,9 @@ summary=$(jq -cn --argjson nodes "$nodes" --argjson unodes "$unodes" --argjson m
      top_name: $top.login,
      top_count: $top.n}
 ' 2>/dev/null) || probe_fail "GraphQL author summary parse failed"
-sample_total=$(printf '%s' "$summary" | jq -r '.total')
-bot_count=$(printf '%s' "$summary" | jq -r '.bot_count')
-distinct_authors=$(printf '%s' "$summary" | jq -r '.distinct_authors')
-nonbot_count=$(printf '%s' "$summary" | jq -r '.nonbot_count')
-nonbot_distinct=$(printf '%s' "$summary" | jq -r '.nonbot_distinct')
-internal_count=$(printf '%s' "$summary" | jq -r '.internal_count')
-external_count=$(printf '%s' "$summary" | jq -r '.external_count')
-external_distinct=$(printf '%s' "$summary" | jq -r '.external_distinct')
-external_unmerged=$(printf '%s' "$summary" | jq -r '.external_unmerged')
-top_name=$(printf '%s' "$summary" | jq -r '.top_name')
-top_count=$(printf '%s' "$summary" | jq -r '.top_count')
+IFS=$'\t' read -r sample_total bot_count internal_count external_count \
+  external_distinct external_unmerged top_name top_count \
+  <<< "$(jq -r '[.total, .bot_count, .internal_count, .external_count, .external_distinct, .external_unmerged, .top_name, .top_count] | @tsv' <<< "$summary")"
 
 # Estimate total external merged in the window when the sample is capped.
 external_total=$(awk -v e="$external_count" -v t="$sample_total" -v m="$merged" 'BEGIN { if (t == 0) printf "0"; else { v = int((e * m) / t + 0.5); if (v < e) v = e; if (v > m) v = m; printf "%d", v } }')

@@ -11,6 +11,8 @@
 # Exit codes: 0 ok, 1 workspace missing or rg failed, 2 usage.
 set -uo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
 repo=""; klass=""; from_pr=""
 # need_value guards against `--flag` with no following argument: `shift 2` with
 # one positional left is a no-op, which would spin this loop forever.
@@ -38,7 +40,7 @@ if [[ -z "$klass" && -z "$from_pr" ]]; then
   echo "need --class or --from-pr" >&2
   exit 2
 fi
-if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+if ! valid_repo "$repo"; then
   echo "invalid repo: $repo" >&2
   exit 2
 fi
@@ -46,8 +48,7 @@ fi
 command -v gh >/dev/null || { echo "gh is required" >&2; exit 2; }
 command -v rg >/dev/null || { echo "ripgrep (rg) is required" >&2; exit 2; }
 
-root="${OSS_PATCH_ROOT:-${TMPDIR:-/tmp}/oss-patch}"
-dir="$root/${repo//\//__}"
+dir=$(workspace_dir "$repo")
 if [[ ! -d "$dir/.git" ]]; then
   echo "workspace missing: $dir" >&2
   echo "run: workspace.sh $repo" >&2
