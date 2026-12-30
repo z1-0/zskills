@@ -231,6 +231,16 @@ scripts/teardown.sh --fork OWNER/REPO       # also delete your fork
 
 ## Report
 
+**First output the current working directory**, so the user can open the
+workspace and review the actual changes (diff, tests, PR body) themselves:
+
+```bash
+pwd   # the workspace directory, e.g. /tmp/oss-patch/OWNER__REPO
+```
+
+If teardown already ran, output the directory that was removed instead, and
+note that it is gone. Then the report:
+
 | Repo | Class | State | Evidence |
 |---|---|---|---|
 | owner/name | crlf | PR #123 open | 3 tests, fails on parent |
