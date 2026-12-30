@@ -311,7 +311,8 @@ fi
 
 open_prs=$(jq -r '.data.repository.openPRs.totalCount // empty' "$TMP/probe.json" 2>/dev/null)
 if is_num "$open_prs"; then
-  echo "  open PRs: $open_prs (informational; not a filter)"
+  echo "  open PRs: $open_prs (over 500 downgrades)"
+  [[ "$open_prs" -gt 500 ]] && weak+=("open PR backlog over 500 (${open_prs} open PRs) - downgrade")
 else
   unknowns+=("open PR count probe failed")
   echo "  open PRs: UNKNOWN"

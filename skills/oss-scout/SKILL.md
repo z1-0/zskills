@@ -115,7 +115,8 @@ scripts/metrics.sh [--days 90] [--sample 200] [--refresh] [--no-cache] OWNER/REP
 
 Reports merge rate (`merged / (merged + unmerged closed)` over the window), a
 sample of merged-PR authors, non-bot distinct authors, bot share, top-author
-share, and open PR count. Open PR count is informational only, not a filter.
+share, and open PR count. A backlog over 500 downgrades the verdict;
+below that the count is informational.
 Exit codes: `0` OK, `2` probe failed (UNKNOWN), `3` WEAK. Results are stored
 under `~/.local/state/oss-skills/scout/metrics` and reused for 6 hours.
 `OSS_SKILLS_STATE` overrides the state root; `OSS_SCOUT_CACHE` and
@@ -138,10 +139,15 @@ Drop the repo when `metrics.sh` reports any of:
 - external merge rate below 40%
 - too few external authors: 15 per 200 external merged PRs, scaled down for
   smaller samples (printed as `external_min`, minimum 3)
-- one external author accounts for >70% of external merges (only checked when there are at least 10 external merged PRs)
+- one external author accounts for >70% of external merges (only checked
+  when there are at least 10 external merged PRs)
+- open PR backlog over 500 (a downgrade, not a drop: weigh it against
+  domain fit and ask the user before continuing)
 
-Bot share and open PR count are never reasons to drop a repo. A large queue and
-a high bot share are fine when outside humans still get merged.
+Bot share is never a reason to drop a repo. A backlog over 500 downgrades
+the verdict but does not drop it: a large queue is still fine when outside
+humans keep merging, so weigh the downgrade against domain fit and ask the
+user before continuing.
 
 A repo that passes this step is one where an outside contributor actually gets
 merged. Only then spend time on the four-axis score.

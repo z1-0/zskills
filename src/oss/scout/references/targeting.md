@@ -24,7 +24,7 @@ external merged count (30d)
 external merge rate = external merged / (external merged + external unmerged closed)
 external distinct authors in the external merged sample (up to 200)
 top external author share
-bot share and open PR count (informational only)
+bot share (informational only); open PR backlog over 500 downgrades
 ```
 
 Reject when:
@@ -98,8 +98,9 @@ Maintainer activity is separate from merge speed. `scan.sh` samples the recent
 at all, response on fewer than 25% of them, or a median first response over 72h
 is `WEAK`.
 
-Open PR count is informational only. Do not drop a repo for a long queue as
-long as external merge throughput, external author diversity, and access hold.
+Open PR count downgrades when the backlog exceeds 500. Do not drop a repo
+for a long queue as long as external merge throughput, external author
+diversity, and access hold.
 
 ## Axis 4 — Access
 

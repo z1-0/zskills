@@ -66,7 +66,7 @@ pages_max=$(( (max_sample + 99) / 100 ))
 
 state_root="${OSS_SKILLS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/oss-skills}"
 cache_root="${OSS_SCOUT_CACHE:-$state_root/scout}/metrics"
-cache_key="$(printf '%s' "$repo" | tr '/' '_')_${days}d_${sample_target}_v4"
+cache_key="$(printf '%s' "$repo" | tr '/' '_')_${days}d_${sample_target}_v5"
 cache_file="$cache_root/$cache_key.out"
 cache_rc="$cache_root/$cache_key.rc"
 cache_ttl="${OSS_SCOUT_CACHE_TTL:-21600}"
@@ -240,7 +240,8 @@ weak=()
 awk -v r="$rate" 'BEGIN { exit !(r < 40) }' && weak+=("external merge rate below 40% (${rate}%)")
 [[ "$external_distinct" -lt "$min_ext_distinct" ]] && weak+=("low external author diversity (${external_distinct} external authors in ${external_count} external merged, need ${min_ext_distinct})")
 [[ "$external_count" -ge 10 && "$top_share" -gt 70 ]] && weak+=("one external author accounts for >70% of external merges (${top_name} ${top_share}%)")
-# Bot share and open PR count are reported for context only, never rejection.
+# A backlog over 500 downgrades the verdict. Bot share stays context-only.
+[[ "$open_count" -gt 500 ]] && weak+=("open PR backlog over 500 (${open_count} open PRs) - downgrade: confirm with the user before spending time here")
 
 tmp_out=$(mktemp)
 {
@@ -258,7 +259,7 @@ tmp_out=$(mktemp)
   echo "external_min_merged: ${min_ext_merged} (for ${days}d)"
   echo "bot_share: ${bot_share}% (informational; not a filter)"
   echo "top_external_author: ${top_name:-none} ${top_count} (${top_share}%)"
-  echo "open_prs: $open_display (informational; not a filter)"
+  echo "open_prs: $open_display (over 500 downgrades the verdict)"
   hr
   echo "VERDICT"
   if [[ ${#weak[@]} -gt 0 ]]; then

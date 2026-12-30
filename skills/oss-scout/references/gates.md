@@ -58,7 +58,7 @@ standard.
 | external merge rate (30d) | `metrics.sh`; below 40% is `WEAK`. Bot and internal PRs excluded. |
 | external authors in merged sample | `metrics.sh`; below 15/200 external merged is `WEAK`. |
 | bot share | `metrics.sh`; informational only, not a filter. |
-| open PRs | Informational only; not a filter. Large queue is fine with an active maintainer. |
+| open PRs | Over 500 downgrades to `WEAK`; does not drop. Below that, informational. |
 | human maintainer response | `scan.sh`; non-author human review/comment on recent 8 merged PRs. None, below 25%, or median over 72h is `WEAK`. |
 | median merge hours | Over 168h (7d) is `WEAK`. |
 | distinct authors among recent merges | 1 means a closed shop; `WEAK`. |
@@ -95,9 +95,10 @@ you the strictness setting.
 to GOOD.
 
 `WEAK` — no rubric file, no CI running tests, median merge over 7 days, a
-single author among recent merges, or inactive human maintainer response (none,
-below 25%, or median over 72h). Open PR count and bot share are never
-weaknesses. Report the specific weaknesses and ask the user before continuing.
+single author among recent merges, inactive human maintainer response (none,
+below 25%, or median over 72h), or an open PR backlog over 500 (a downgrade,
+not a drop). Bot share is never a weakness. Report the specific weaknesses and
+ask the user before continuing.
 
 `GOOD` — gates clear, rubric readable, CI runs tests, merge queue responsive,
 more than one author landing work.
