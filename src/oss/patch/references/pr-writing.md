@@ -14,6 +14,40 @@ reads it.
 
 So: **small diff, existing patterns, no new problems.** That is the whole game.
 
+## The title
+
+On squash-merged repos the PR title becomes the commit subject on `main`.
+Write it for `git log`, not for the review queue. Never write
+`fix(scope): what changed` or a vague subject like `handle input edge cases`.
+
+Weight comes from three things, none of them adjectives:
+
+1. **Name the failure eliminated or the invariant restored** — not the local
+   edit. `handle CRLF` describes keystrokes; `keep line boundaries exact`
+   states what no longer breaks.
+2. **Name the real boundary** — where that guarantee now holds:
+   `across all stream decoders`, `on every extraction path`. One boundary
+   phrase, not a stack of synonyms.
+3. **Use a verb with consequence** — `prevent`, `eliminate`, `enforce`,
+   `preserve`, `block`, `restore`. Never `handle`, `address`, `improve`,
+   `update`, or `make ... work`.
+
+| Flat (names the edit) | Weighted (names the invariant and its boundary) |
+|---|---|
+| `fix: handle CRLF in parser` | `fix: keep line boundaries exact for CRLF input across all parsers` |
+| `fix: sanitize path input` | `fix: block path traversal on every archive extraction path` |
+| `fix: cover null-id edge case` | `fix: reject null IDs before they reach the resolver` |
+
+- **No hype adjectives.** `comprehensive`, `robust`, `critical`, `seamless`,
+  `major` add letters, not weight. They read as slop next to a no-adjectives body.
+- **Grand, not inflated.** The boundary you name must be one the diff and its
+  regression test actually prove. `description` pre-merge checks reject a
+  title claiming scope the diff does not deliver.
+- **Match the repo's prefix style.** You already read the last 20 merged PR
+  titles (see `bug-classes.md`): keep their `type(scope):` convention, or drop
+  it if they drop it. One line, no trailing period, under ~72 characters so it
+  neither truncates in the PR list nor wraps badly as a commit subject.
+
 ## The body
 
 Structure that works across most repos. Rename the headings to match the repo's

@@ -173,13 +173,18 @@ Write the body to `$OSS_PATCH_ROOT/OWNER__REPO/pr-body.md`. Show the user:
 - `git diff main...HEAD`
 - failing-before / passing-after output
 - the full body
+- the proposed PR title
 - repo, base branch, head branch name
 
 ## Step 7 — Submit
 
+Give the PR a title with weight: the failure eliminated and the real boundary
+where it is gone, in the repo's prefix style — never `fix(scope): what changed`
+(rules and examples in `references/pr-writing.md`).
+
 ```bash
 scripts/submit.sh --repo OWNER/REPO --branch fix/short-slug \
-  --title 'fix(scope): what changed' --body-file pr-body.md
+  --title 'fix: block path traversal on every archive extraction path' --body-file pr-body.md
 ```
 
 Dry run by default. It prints the fork, remote, branch, push and PR commands.
